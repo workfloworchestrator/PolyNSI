@@ -1,5 +1,5 @@
 # The jar is platform-independent, so build it once natively instead of under QEMU per platform.
-FROM --platform=$BUILDPLATFORM maven:3-eclipse-temurin-21@sha256:d2edb2992dec9f9f3a33ded02462430eed0d798d2e50c04af6f67222462492e8 AS build
+FROM --platform=$BUILDPLATFORM maven:3-eclipse-temurin-21@sha256:cb4a3b073836d89b4d9d5589abac7d3d4bf1fc68fb748a8aae5c5b31ae877f9c AS build
 ARG VERSION
 WORKDIR /usr/local/src/polynsi
 COPY pom.xml .
