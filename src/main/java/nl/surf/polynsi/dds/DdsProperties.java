@@ -24,6 +24,7 @@ public class DdsProperties {
     private String topologyPath = "/topology";
     private String externalBaseUrl;
     private List<String> allowedCallbackPrefixes = List.of();
+    private List<String> distinguishedNames = List.of();
 
     public String getPath() {
         return path;
@@ -82,5 +83,15 @@ public class DdsProperties {
 
     public void setAllowedCallbackPrefixes(List<String> allowedCallbackPrefixes) {
         this.allowedCallbackPrefixes = allowedCallbackPrefixes;
+    }
+
+    // Subject DNs of the clients of the DDS endpoints, checked when `authorize-dn-type` is not `no`. Not the DNs of
+    // the SOAP clients: those are in `nl.surf.polynsi.client.certificate.distinguished-names`.
+    public List<String> getDistinguishedNames() {
+        return distinguishedNames;
+    }
+
+    public void setDistinguishedNames(List<String> distinguishedNames) {
+        this.distinguishedNames = distinguishedNames;
     }
 }

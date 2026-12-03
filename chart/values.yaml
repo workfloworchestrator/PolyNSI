@@ -213,6 +213,8 @@ config:
       # NSI DDS provider function, the subscription API is off until external-base-url is set (see README.md)
       #polynsi.dds.external-base-url=https://chart-example.local/dds
       #polynsi.dds.allowed-callback-prefixes[0]=https://dds.example.org/dds/
+      # with authorize-dn-type other than no: the clients of /dds, /discovery and /topology, apart from the SOAP clients
+      #polynsi.dds.distinguished-names[0]=CN=nsi-dds,O=Company 1,C=NL
     logback-spring.xml: |-
       <configuration>
           <include resource="org/springframework/boot/logging/logback/defaults.xml"/>

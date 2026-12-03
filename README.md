@@ -420,6 +420,7 @@ subscriber gets a notification for every document.
 | Property | Default | |
 |---|---|---|
 | `polynsi.dds.external-base-url` | none | The URL of `polynsi.dds.path` as nsi-dds reaches it, never a pod address. The subscription `href` is `<external-base-url>/subscriptions/{id}`, the same string in every answer and notification, because nsi-dds compares them. The subscription API is off while this is unset or blank; anything else must be an absolute http(s) URL, or PolyNSI does not start. |
+| `polynsi.dds.distinguished-names` | none | Subject DNs of the clients of the DDS endpoints, checked when `authorize-dn-type` is not `no`. See below. |
 | `polynsi.dds.allowed-callback-prefixes` | none | Callback URLs that may be subscribed. A subscription with another callback gets `403`, and `Notify` sends nothing to it. With no prefixes nothing is allowed. |
 | `polynsi.dds.path` | `/dds` | Base path of the subscription API. |
 | `polynsi.dds.discovery-path` | `/discovery` | Path of the discovery document. |
@@ -430,10 +431,33 @@ sent with the client certificate of the `nsi-soap-client` SSL bundle, which is l
 replies, and `polynsi.soap.client.ssl.required=true` allows https callbacks only. Without the allow-list any client
 could make PolyNSI POST with its client certificate to a URL of its choice.
 
-nsi-dds sends its requests gzip-compressed; PolyNSI inflates them (at most 64 KiB). The DDS paths have no authorization of
-their own: DN authorization with `nl.surf.polynsi.client.certificate.*` applies to the SOAP service only, so the edge has
-to require the client certificate for them, as it does for `/soap`. The gRPC ports are plaintext: limit them with a
-NetworkPolicy.
+nsi-dds sends its requests gzip-compressed; PolyNSI inflates them (at most 64 KiB). The gRPC ports are plaintext: limit
+them with a NetworkPolicy.
+
+### Who may use the DDS endpoints
+
+In a typical deployment the SOAP service has one client, the aggregator, and the DDS endpoints have another, the nsi-dds
+in front of PolyNSI. So the DDS endpoints have a list of their own. When `nl.surf.polynsi.client.certificate.authorize-dn-type`
+is not `no`, only the clients in `polynsi.dds.distinguished-names` can use `/dds`, `/discovery` and `/topology`; any other
+client gets `403` with an `error` element. The DN is found where `authorize-dn-type` says, as for SOAP, and is written the
+same way as in the SOAP list, most significant part last:
+
+```properties
+nl.surf.polynsi.client.certificate.authorize-dn-type=jakarta-servlet-tls-client-cert
+nl.surf.polynsi.client.certificate.distinguished-names[0]=CN=safnari,O=Company 1,C=NL
+polynsi.dds.distinguished-names[0]=CN=nsi-dds,O=Company 1,C=NL
+```
+
+With the subscription API on and an empty list PolyNSI does not start. With the API off, an empty list makes the
+documents refuse every client. With `authorize-dn-type=no` nothing is checked, and whoever reaches the endpoints can
+use them.
+
+* **TLS terminated on PolyNSI** (`jakarta-servlet-tls-client-cert`): with `server.ssl.client-auth=need` Jetty requires a
+  certificate from a trusted CA for every path, and the list narrows that down to the nsi-dds. With `want` a client
+  without a certificate gets `403` instead of a failed TLS handshake.
+* **Behind a proxy** (`nginx-…` and `traefik-…` types): the proxy has to verify the client certificate and set or
+  overwrite the DN header on `/dds`, `/discovery` and `/topology` too, because PolyNSI trusts that header (see the
+  warning above). On a route where the proxy does not, the header is missing, or a client can forge it.
 
 A topology document is about 1.5-1.9 KB per STP, and a notification carries whole documents. The gRPC message limit is
 4 MiB by default, roughly 2,200 STPs, and the shipped `application.properties` raises it for both directions:
