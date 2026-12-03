@@ -1,9 +1,12 @@
 package nl.surf.polynsi.dds;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.security.cert.X509Certificate;
 import java.util.List;
 import javax.security.auth.x500.X500Principal;
@@ -26,7 +29,15 @@ class DdsAuthorizationTypesTest {
     private static final String ALLOWED = "CN=nsi-dds,O=SURF,C=NL";
     private static final String HEADER = "X-Test-Client";
 
-    private record Answer(int status, boolean reachedTheEndpoint, MockHttpServletRequest request) {}
+    // Every type that checks the DN.
+    @Retention(RetentionPolicy.RUNTIME)
+    @EnumSource(
+            value = AuthorizeDnType.class,
+            mode = EnumSource.Mode.EXCLUDE,
+            names = {"NO"})
+    private @interface CheckedTypes {}
+
+    private record Answer(int status, boolean reachedTheEndpoint) {}
 
     private static DdsAuthorization authorization(AuthorizeDnType type) throws Exception {
         ClientCertificateProperties clientCertificateProperties = new ClientCertificateProperties();
@@ -54,45 +65,31 @@ class DdsAuthorizationTypesTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
         authorization(type).doFilter(request, response, chain);
-        return new Answer(response.getStatus(), chain.getRequest() != null, request);
+        return new Answer(response.getStatus(), chain.getRequest() != null);
     }
 
     @ParameterizedTest
-    @EnumSource(
-            value = AuthorizeDnType.class,
-            mode = EnumSource.Mode.EXCLUDE,
-            names = {"NO"})
+    @CheckedTypes
     void theListedClientIsServed(AuthorizeDnType type) throws Exception {
-        Answer answer = ask(type, requestOf(type, ALLOWED));
+        MockHttpServletRequest request = requestOf(type, ALLOWED);
 
-        assertEquals(200, answer.status());
-        assertTrue(answer.reachedTheEndpoint());
-        assertEquals(new X500Principal(ALLOWED), answer.request().getAttribute(DdsAuthorization.CLIENT_ATTRIBUTE));
+        assertEquals(new Answer(200, true), ask(type, request));
+        assertEquals(new X500Principal(ALLOWED), request.getAttribute(DdsAuthorization.CLIENT_ATTRIBUTE));
     }
 
     @ParameterizedTest
-    @EnumSource(
-            value = AuthorizeDnType.class,
-            mode = EnumSource.Mode.EXCLUDE,
-            names = {"NO"})
+    @CheckedTypes
     void aClientThatIsNotListedIsRefusedButItsDnIsKnownForTheLog(AuthorizeDnType type) throws Exception {
-        Answer answer = ask(type, requestOf(type, "CN=evil,O=Evil,C=XX"));
+        MockHttpServletRequest request = requestOf(type, "CN=evil,O=Evil,C=XX");
 
-        assertEquals(403, answer.status());
-        assertEquals(false, answer.reachedTheEndpoint());
-        assertNotNull(answer.request().getAttribute(DdsAuthorization.CLIENT_ATTRIBUTE));
+        assertEquals(new Answer(403, false), ask(type, request));
+        assertNotNull(request.getAttribute(DdsAuthorization.CLIENT_ATTRIBUTE));
     }
 
     @ParameterizedTest
-    @EnumSource(
-            value = AuthorizeDnType.class,
-            mode = EnumSource.Mode.EXCLUDE,
-            names = {"NO"})
+    @CheckedTypes
     void aRequestWithoutAClientIsRefused(AuthorizeDnType type) throws Exception {
-        Answer answer = ask(type, new MockHttpServletRequest("GET", "/topology"));
-
-        assertEquals(403, answer.status());
-        assertEquals(false, answer.reachedTheEndpoint());
+        assertEquals(new Answer(403, false), ask(type, new MockHttpServletRequest("GET", "/topology")));
     }
 
     // What the proxy sent is in the log, to tell a header in an unexpected format from a missing one.
@@ -107,7 +104,7 @@ class DdsAuthorizationTypesTest {
             messages = log.messages();
         }
 
-        assertEquals(403, answer.status());
+        assertEquals(new Answer(403, false), answer);
         assertEquals(1, messages.size());
         assertTrue(messages.getFirst().contains("header does not contain valid RFC2253 name"), messages.getFirst());
         assertTrue(messages.getFirst().contains("received: this is not a DN"), messages.getFirst());
@@ -138,6 +135,6 @@ class DdsAuthorizationTypesTest {
         }
 
         assertTrue(messages.getFirst().contains("Client certificate not found"), messages.getFirst());
-        assertTrue(!messages.getFirst().contains("received"), messages.getFirst());
+        assertFalse(messages.getFirst().contains("received"), messages.getFirst());
     }
 }

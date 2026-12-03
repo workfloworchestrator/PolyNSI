@@ -412,7 +412,7 @@ PolyNSI translates between HTTP and gRPC (`src/main/proto/discovery.proto`, a co
 The documents carry `Last-Modified` (the version) and answer `304` to `If-Modified-Since`. `Notify` returns the HTTP
 status of the callback, or status 0 and the error when there was no HTTP answer; SuPA decides what to do with it. A SuPA
 that does not provide discovery (an older one, or with the function off) makes every call answer `503`: keep routing
-`/discovery` and `/topology` to SuPA until SuPA is upgraded. SuPA gets 10 seconds to answer a call.
+`/discovery` and `/topology` to SuPA until SuPA is upgraded. SuPA gets `polynsi.dds.grpc-deadline` to answer a call.
 
 `GET /dds/subscriptions` needs the `requesterId` query parameter. The `filter` of a subscription request is ignored: a
 subscriber gets a notification for every document.
@@ -425,6 +425,7 @@ subscriber gets a notification for every document.
 | `polynsi.dds.path` | `/dds` | Base path of the subscription API. |
 | `polynsi.dds.discovery-path` | `/discovery` | Path of the discovery document. |
 | `polynsi.dds.topology-path` | `/topology` | Path of the topology document. |
+| `polynsi.dds.grpc-deadline` | `10s` | How long SuPA gets to answer a DDS call, so that a stalled SuPA does not hold the threads that also serve `/soap`. The SOAP-to-gRPC calls on the same channel have no deadline. |
 
 A prefix covers a callback with the same scheme, host and port and a path at or below the prefix path. Notifications are
 sent with the client certificate of the `nsi-soap-client` SSL bundle, which is looked up on every call like the SOAP

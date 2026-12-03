@@ -2,9 +2,6 @@ package nl.surf.polynsi.dds;
 
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
-import jakarta.servlet.http.HttpServletRequest;
-import java.time.Instant;
-import java.util.concurrent.TimeUnit;
 import org.ogf.nsi.grpc.discovery.DiscoveryProviderGrpc;
 import org.ogf.nsi.grpc.discovery.Document;
 import org.ogf.nsi.grpc.discovery.DocumentType;
@@ -14,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.WebRequest;
 
 /*
  * Serves SuPA's discovery and topology documents, the same as SuPA's own endpoints do, for the peers that poll them.
@@ -28,21 +26,20 @@ public class DocumentController {
     }
 
     @GetMapping("#{@ddsProperties.discoveryPath}")
-    public ResponseEntity<byte[]> discovery(HttpServletRequest request) {
+    public ResponseEntity<byte[]> discovery(WebRequest request) {
         return document(DocumentType.DOCUMENT_TYPE_NSA, request);
     }
 
     @GetMapping("#{@ddsProperties.topologyPath}")
-    public ResponseEntity<byte[]> topology(HttpServletRequest request) {
+    public ResponseEntity<byte[]> topology(WebRequest request) {
         return document(DocumentType.DOCUMENT_TYPE_TOPOLOGY, request);
     }
 
-    private ResponseEntity<byte[]> document(DocumentType type, HttpServletRequest request) {
+    private ResponseEntity<byte[]> document(DocumentType type, WebRequest request) {
         Document document;
         try {
-            document = discoveryProvider
-                    .withDeadlineAfter(DdsProperties.GRPC_DEADLINE.toMillis(), TimeUnit.MILLISECONDS)
-                    .getDocument(GetDocumentRequest.newBuilder().setType(type).build());
+            document = discoveryProvider.getDocument(
+                    GetDocumentRequest.newBuilder().setType(type).build());
         } catch (StatusRuntimeException e) {
             if (e.getStatus().getCode() != Status.Code.NOT_FOUND) throw e;
             // SuPA has not stored the document yet: ask again soon, as SuPA's own endpoint does.
@@ -50,11 +47,10 @@ public class DocumentController {
                     .header(HttpHeaders.RETRY_AFTER, "5")
                     .build();
         }
-        Instant version = DdsTimes.toInstant(document.getVersion());
-        if (DdsTimes.notModifiedSince(request, version))
-            return ResponseEntity.status(304).lastModified(version).build();
+        // Answers 304 with Last-Modified when the client has this version, and sets Last-Modified for the 200
+        // otherwise.
+        if (request.checkNotModified(DdsTimes.toInstant(document.getVersion()).toEpochMilli())) return null;
         return ResponseEntity.ok()
-                .lastModified(version)
                 .contentType(MediaType.APPLICATION_XML)
                 .body(document.getContent().toByteArray());
     }

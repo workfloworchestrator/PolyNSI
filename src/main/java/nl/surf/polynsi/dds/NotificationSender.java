@@ -1,7 +1,9 @@
 package nl.surf.polynsi.dds;
 
+import com.google.protobuf.ByteString;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -12,8 +14,10 @@ import java.util.Base64;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPOutputStream;
+import nl.surf.polynsi.SoapClientSsl;
 import nl.surf.polynsi.dds.types.ContentType;
 import nl.surf.polynsi.dds.types.DocumentEventType;
+import nl.surf.polynsi.dds.types.DocumentType;
 import nl.surf.polynsi.dds.types.NotificationListType;
 import nl.surf.polynsi.dds.types.NotificationType;
 import nl.surf.polynsi.dds.types.ObjectFactory;
@@ -21,9 +25,6 @@ import org.ogf.nsi.grpc.discovery.Document;
 import org.ogf.nsi.grpc.discovery.DocumentEvent;
 import org.ogf.nsi.grpc.discovery.NotifyRequest;
 import org.ogf.nsi.grpc.discovery.NotifyResponse;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.ssl.NoSuchSslBundleException;
-import org.springframework.boot.ssl.SslBundles;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
@@ -39,7 +40,8 @@ public class NotificationSender {
     // SuPA cancels a Notify after 90 s: connecting and answering together must stay below that.
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
-    private static final ObjectFactory FACTORY = new ObjectFactory();
+    private static final ObjectFactory FACTORY = DdsXml.FACTORY;
+    private static final int NO_HTTP_ANSWER = 0;
 
     // The document types as nsi-dds names them: without the `application/` of the interface types in an NSA document.
     private static final String NSA_TYPE = "vnd.ogf.nsi.nsa.v1+xml";
@@ -48,20 +50,14 @@ public class NotificationSender {
     private final DdsProperties properties;
     private final CallbackPolicy callbackPolicy;
     private final DdsXml xml;
-    private final SslBundles sslBundles;
-    private final boolean clientSslRequired;
+    private final SoapClientSsl soapClientSsl;
 
     public NotificationSender(
-            DdsProperties properties,
-            CallbackPolicy callbackPolicy,
-            DdsXml xml,
-            SslBundles sslBundles,
-            @Value("${polynsi.soap.client.ssl.required:false}") boolean clientSslRequired) {
+            DdsProperties properties, CallbackPolicy callbackPolicy, DdsXml xml, SoapClientSsl soapClientSsl) {
         this.properties = properties;
         this.callbackPolicy = callbackPolicy;
         this.xml = xml;
-        this.sslBundles = sslBundles;
-        this.clientSslRequired = clientSslRequired;
+        this.soapClientSsl = soapClientSsl;
     }
 
     /*
@@ -88,7 +84,7 @@ public class NotificationSender {
 
     private NotifyResponse post(NotifyRequest request) {
         String callback = request.getSubscription().getCallback();
-        if (!callbackPolicy.allows(callback)) return answer(0, "callback is not allowed");
+        if (!callbackPolicy.allows(callback)) return answer(NO_HTTP_ANSWER, "callback is not allowed");
         try {
             HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(callback))
                     .timeout(TIMEOUT)
@@ -105,9 +101,9 @@ public class NotificationSender {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return answer(0, e.toString());
+            return answer(NO_HTTP_ANSWER, e.toString());
         } catch (IOException | RuntimeException e) {
-            return answer(0, e.toString());
+            return answer(NO_HTTP_ANSWER, e.toString());
         }
     }
 
@@ -131,18 +127,10 @@ public class NotificationSender {
         return DdsProperties.MEDIA_TYPE;
     }
 
-    /*
-     * The `nsi-soap-client` bundle is looked up on every call, to follow a reloaded certificate, as the SOAP replies do.
-     * HttpClient does not follow redirects by default, which is wanted: the callback is the one that was allowed.
-     */
+    // HttpClient does not follow redirects by default, which is wanted: the callback is the one that was allowed.
     private HttpClient client() {
         HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT);
-        try {
-            builder.sslContext(sslBundles.getBundle("nsi-soap-client").createSslContext());
-        } catch (NoSuchSslBundleException e) {
-            if (clientSslRequired) throw e;
-            LOG.warning("DDS notify: SSL Bundle 'nsi-soap-client' not found, sending with default configuration");
-        }
+        soapClientSsl.bundle().ifPresent(bundle -> builder.sslContext(bundle.createSslContext()));
         return builder.build();
     }
 
@@ -160,7 +148,7 @@ public class NotificationSender {
     }
 
     private NotificationType notification(Document document, DocumentEvent event, Instant discovered) {
-        nl.surf.polynsi.dds.types.DocumentType ddsDocument = FACTORY.createDocumentType();
+        DocumentType ddsDocument = FACTORY.createDocumentType();
         ddsDocument.setId(document.getId());
         ddsDocument.setNsa(document.getNsa());
         ddsDocument.setType(
@@ -171,7 +159,7 @@ public class NotificationSender {
                 });
         ddsDocument.setVersion(xml.timestamp(DdsTimes.toInstant(document.getVersion())));
         ddsDocument.setExpires(xml.timestamp(DdsTimes.toInstant(document.getExpires())));
-        ddsDocument.setContent(content(document.getContent().toByteArray()));
+        ddsDocument.setContent(content(document.getContent()));
 
         NotificationType notification = FACTORY.createNotificationType();
         notification.setDiscovered(xml.timestamp(discovered));
@@ -188,11 +176,13 @@ public class NotificationSender {
     /*
      * The content as nsi-dds builds it from a polled document: base64 of gzip.
      */
-    private static ContentType content(byte[] document) {
+    private static ContentType content(ByteString document) {
         try {
             ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) {
-                gzip.write(document);
+            // newInput() reads the document where it is, whereas toByteArray() would copy all of it first.
+            try (GZIPOutputStream gzip = new GZIPOutputStream(compressed);
+                    InputStream in = document.newInput()) {
+                in.transferTo(gzip);
             }
             ContentType content = FACTORY.createContentType();
             content.setValue(Base64.getEncoder().encodeToString(compressed.toByteArray()));

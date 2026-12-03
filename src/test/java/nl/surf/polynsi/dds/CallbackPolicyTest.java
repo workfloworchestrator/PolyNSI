@@ -1,9 +1,12 @@
 package nl.surf.polynsi.dds;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import nl.surf.polynsi.SoapClientSsl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -13,7 +16,7 @@ class CallbackPolicyTest {
     private static CallbackPolicy policy(boolean sslRequired, String... prefixes) {
         DdsProperties properties = new DdsProperties();
         properties.setAllowedCallbackPrefixes(List.of(prefixes));
-        return new CallbackPolicy(properties, sslRequired);
+        return new CallbackPolicy(properties, new SoapClientSsl(null, sslRequired));
     }
 
     @ParameterizedTest
@@ -45,13 +48,13 @@ class CallbackPolicyTest {
 
     @Test
     void noPrefixesAllowNothing() {
-        assertEquals(false, policy(false).allows("https://dds.example.org/dds/notifications"));
+        assertFalse(policy(false).allows("https://dds.example.org/dds/notifications"));
     }
 
     @Test
     void httpIsRefusedWhenOutboundTlsIsRequired() {
-        assertEquals(true, policy(false, "http://localhost:8080/").allows("http://localhost:8080/n"));
-        assertEquals(false, policy(true, "http://localhost:8080/").allows("http://localhost:8080/n"));
+        assertTrue(policy(false, "http://localhost:8080/").allows("http://localhost:8080/n"));
+        assertFalse(policy(true, "http://localhost:8080/").allows("http://localhost:8080/n"));
     }
 
     @Test

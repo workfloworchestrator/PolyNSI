@@ -1,11 +1,16 @@
 package nl.surf.polynsi.dds;
 
+import static nl.surf.polynsi.dds.DdsTestData.ID;
+import static nl.surf.polynsi.dds.DdsTestData.VERSION;
+import static nl.surf.polynsi.dds.DdsTestData.timestamp;
+import static nl.surf.polynsi.dds.DdsTestData.topologyDocument;
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -16,7 +21,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.google.protobuf.ByteString;
-import com.google.protobuf.Timestamp;
 import com.sun.net.httpserver.HttpServer;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -26,10 +30,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.concurrent.TimeUnit;
+import java.util.Base64;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -41,9 +43,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ogf.nsi.grpc.discovery.AddSubscriptionRequest;
 import org.ogf.nsi.grpc.discovery.DiscoveryProviderGrpc;
-import org.ogf.nsi.grpc.discovery.Document;
 import org.ogf.nsi.grpc.discovery.DocumentEvent;
-import org.ogf.nsi.grpc.discovery.DocumentType;
 import org.ogf.nsi.grpc.discovery.ListSubscriptionsResponse;
 import org.ogf.nsi.grpc.discovery.NotifyRequest;
 import org.ogf.nsi.grpc.discovery.NotifyResponse;
@@ -55,6 +55,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.TestSocketUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -67,10 +68,8 @@ import org.springframework.test.web.servlet.MvcResult;
 class DdsApiTest {
 
     private static final String DDS_NS = "http://schemas.ogf.org/nsi/2014/02/discovery/types";
-    private static final String ID = "0c3f7a52-39e4-4b1c-9d6e-5b1a7a0d2f10";
     private static final String HREF = "https://nsi.example.org/dds/subscriptions/" + ID;
     private static final String CALLBACK = "https://dds.example.org/dds/notifications";
-    private static final Instant VERSION = Instant.parse("2026-12-03T13:44:27Z");
     private static final String VERSION_HTTP_DATE = "Thu, 03 Dec 2026 13:44:27 GMT";
     private static final byte[] TOPOLOGY = "<topology/>".getBytes(StandardCharsets.UTF_8);
 
@@ -79,7 +78,7 @@ class DdsApiTest {
     private static final AtomicReference<String> receivedContentType = new AtomicReference<>();
     private static final AtomicReference<Integer> callbackStatus = new AtomicReference<>(202);
     private static final HttpServer callbackServer = startCallbackServer();
-    private static final int closedPort = closedPort();
+    private static final int closedPort = TestSocketUtils.findAvailableTcpPort();
 
     private static HttpServer startCallbackServer() {
         try {
@@ -92,14 +91,6 @@ class DdsApiTest {
             });
             server.start();
             return server;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static int closedPort() {
-        try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
-            return socket.getLocalPort();
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -127,11 +118,10 @@ class DdsApiTest {
     @MockitoBean
     private DiscoveryProviderGrpc.DiscoveryProviderBlockingStub discoveryProvider;
 
-    private static Timestamp timestamp(Instant instant) {
-        return Timestamp.newBuilder()
-                .setSeconds(instant.getEpochSecond())
-                .setNanos(instant.getNano())
-                .build();
+    // The callback of the stand-in nsi-dds.
+    private static String localCallback() {
+        return "http://127.0.0.1:%d/notifications"
+                .formatted(callbackServer.getAddress().getPort());
     }
 
     private static Subscription subscription(String callback) {
@@ -165,22 +155,13 @@ class DdsApiTest {
     void stubSuPA() {
         callbackStatus.set(202);
         receivedBody.set(null);
-        when(discoveryProvider.withDeadlineAfter(anyLong(), any())).thenReturn(discoveryProvider);
         when(discoveryProvider.addSubscription(any())).thenReturn(subscription(CALLBACK));
         when(discoveryProvider.getSubscription(any())).thenReturn(subscription(CALLBACK));
         when(discoveryProvider.listSubscriptions(any()))
                 .thenReturn(ListSubscriptionsResponse.newBuilder()
                         .addSubscriptions(subscription(CALLBACK))
                         .build());
-        when(discoveryProvider.getDocument(any()))
-                .thenReturn(Document.newBuilder()
-                        .setType(DocumentType.DOCUMENT_TYPE_TOPOLOGY)
-                        .setId("urn:ogf:network:example.org:2026")
-                        .setNsa("urn:ogf:network:example.org:2026:nsa:supa")
-                        .setVersion(timestamp(VERSION))
-                        .setExpires(timestamp(VERSION.plusSeconds(7 * 86400)))
-                        .setContent(ByteString.copyFrom(TOPOLOGY))
-                        .build());
+        when(discoveryProvider.getDocument(any())).thenReturn(topologyDocument(ByteString.copyFrom(TOPOLOGY)));
     }
 
     @Test
@@ -194,7 +175,7 @@ class DdsApiTest {
                 .andExpect(header().string(HttpHeaders.LOCATION, HREF))
                 .andExpect(header().string(HttpHeaders.LAST_MODIFIED, VERSION_HTTP_DATE))
                 .andExpect(content().contentTypeCompatibleWith("application/vnd.ogf.nsi.dds.v1+xml"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("href=\"" + HREF + "\"")));
+                .andExpect(content().string(containsString("href=\"" + HREF + "\"")));
 
         verify(discoveryProvider)
                 .addSubscription(AddSubscriptionRequest.newBuilder()
@@ -214,16 +195,15 @@ class DdsApiTest {
     void theHrefIsTheSameInTheAnswerTheListTheGetAndTheNotification() throws Exception {
         String hrefAttribute = "href=\"" + HREF + "\"";
         mvc.perform(post("/dds/subscriptions").content(subscriptionRequest(CALLBACK)))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString(hrefAttribute)));
+                .andExpect(content().string(containsString(hrefAttribute)));
         mvc.perform(get("/dds/subscriptions").param("requesterId", "urn:ogf:network:example.org:2026:aggregator"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString(hrefAttribute)));
+                .andExpect(content().string(containsString(hrefAttribute)));
         mvc.perform(get("/dds/subscriptions/" + ID))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString(hrefAttribute)));
+                .andExpect(content().string(containsString(hrefAttribute)));
 
-        sender.send(notifyRequest("http://127.0.0.1:%d/notifications"
-                .formatted(callbackServer.getAddress().getPort())));
+        sender.send(notifyRequest(localCallback()));
         assertEquals(HREF, notificationsReceived().getHref());
     }
 
@@ -231,7 +211,7 @@ class DdsApiTest {
     void aSubscriptionIsAnsweredWithLastModifiedAnd304WhenNotModified() throws Exception {
         mvc.perform(get("/dds/subscriptions/" + ID))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.LAST_MODIFIED, VERSION_HTTP_DATE));
+                .andExpect(header().stringValues(HttpHeaders.LAST_MODIFIED, VERSION_HTTP_DATE));
         mvc.perform(get("/dds/subscriptions/" + ID).header(HttpHeaders.IF_MODIFIED_SINCE, VERSION_HTTP_DATE))
                 .andExpect(status().isNotModified());
     }
@@ -240,14 +220,6 @@ class DdsApiTest {
     void aListWithoutRequesterIdIs400() throws Exception {
         mvc.perform(get("/dds/subscriptions")).andExpect(status().isBadRequest());
         verify(discoveryProvider, never()).listSubscriptions(any());
-    }
-
-    @Test
-    void everyCallToSuPAHasADeadline() throws Exception {
-        mvc.perform(get("/topology")).andExpect(status().isOk());
-        mvc.perform(get("/dds/subscriptions/" + ID)).andExpect(status().isOk());
-
-        verify(discoveryProvider, times(2)).withDeadlineAfter(10_000L, TimeUnit.MILLISECONDS);
     }
 
     @Test
@@ -290,9 +262,9 @@ class DdsApiTest {
         for (String path : new String[] {"/discovery", "/topology"}) {
             MvcResult result = mvc.perform(get(path))
                     .andExpect(status().isOk())
-                    .andExpect(header().string(HttpHeaders.LAST_MODIFIED, VERSION_HTTP_DATE))
+                    .andExpect(header().stringValues(HttpHeaders.LAST_MODIFIED, VERSION_HTTP_DATE))
                     .andReturn();
-            assertTrue(java.util.Arrays.equals(TOPOLOGY, result.getResponse().getContentAsByteArray()));
+            assertArrayEquals(TOPOLOGY, result.getResponse().getContentAsByteArray());
             mvc.perform(get(path).header(HttpHeaders.IF_MODIFIED_SINCE, VERSION_HTTP_DATE))
                     .andExpect(status().isNotModified());
         }
@@ -320,13 +292,7 @@ class DdsApiTest {
                 .setSubscription(subscription(callback))
                 .setProviderId("urn:ogf:network:example.org:2026:nsa:supa")
                 .setEvent(DocumentEvent.DOCUMENT_EVENT_UPDATED)
-                .addDocuments(Document.newBuilder()
-                        .setType(DocumentType.DOCUMENT_TYPE_TOPOLOGY)
-                        .setId("urn:ogf:network:example.org:2026")
-                        .setNsa("urn:ogf:network:example.org:2026:nsa:supa")
-                        .setVersion(timestamp(VERSION))
-                        .setExpires(timestamp(VERSION.plusSeconds(7 * 86400)))
-                        .setContent(ByteString.copyFrom(TOPOLOGY)))
+                .addDocuments(topologyDocument(ByteString.copyFrom(TOPOLOGY)))
                 .build();
     }
 
@@ -339,8 +305,7 @@ class DdsApiTest {
 
     @Test
     void theNotificationIsInTheFormatNsiDdsBuildsFromAPolledDocument() throws Exception {
-        NotifyResponse response = sender.send(notifyRequest("http://127.0.0.1:%d/notifications"
-                .formatted(callbackServer.getAddress().getPort())));
+        NotifyResponse response = sender.send(notifyRequest(localCallback()));
 
         assertEquals(202, response.getHttpStatus());
         assertEquals("application/vnd.ogf.nsi.dds.v1+xml", receivedContentType.get());
@@ -356,17 +321,14 @@ class DdsApiTest {
         assertEquals(VERSION, document.getVersion().toGregorianCalendar().toInstant());
         assertEquals("application/x-gzip", document.getContent().getContentType());
         assertEquals("base64", document.getContent().getContentTransferEncoding());
-        byte[] compressed =
-                java.util.Base64.getDecoder().decode(document.getContent().getValue());
-        assertTrue(java.util.Arrays.equals(
-                TOPOLOGY, new GZIPInputStream(new ByteArrayInputStream(compressed)).readAllBytes()));
+        byte[] compressed = Base64.getDecoder().decode(document.getContent().getValue());
+        assertArrayEquals(TOPOLOGY, new GZIPInputStream(new ByteArrayInputStream(compressed)).readAllBytes());
     }
 
     @Test
     void theHttpStatusOfTheCallbackIsReturnedWithoutInterpretation() {
         callbackStatus.set(404);
-        NotifyResponse response = sender.send(notifyRequest("http://127.0.0.1:%d/notifications"
-                .formatted(callbackServer.getAddress().getPort())));
+        NotifyResponse response = sender.send(notifyRequest(localCallback()));
 
         assertEquals(404, response.getHttpStatus());
         assertEquals("Not Found", response.getDetail());
@@ -386,20 +348,17 @@ class DdsApiTest {
 
         assertEquals(0, response.getHttpStatus());
         assertEquals("callback is not allowed", response.getDetail());
-        assertEquals(null, receivedBody.get());
+        assertNull(receivedBody.get());
     }
 
     @Test
     void anEventThatIsNeitherNewNorUpdatedIsNotSent() {
-        NotifyResponse response = sender.send(
-                notifyRequest("http://127.0.0.1:%d/notifications"
-                                .formatted(callbackServer.getAddress().getPort()))
-                        .toBuilder()
-                        .setEvent(DocumentEvent.DOCUMENT_EVENT_UNSPECIFIED)
-                        .build());
+        NotifyResponse response = sender.send(notifyRequest(localCallback()).toBuilder()
+                .setEvent(DocumentEvent.DOCUMENT_EVENT_UNSPECIFIED)
+                .build());
 
         assertEquals(0, response.getHttpStatus());
         assertTrue(response.getDetail().contains("unknown document event"), response.getDetail());
-        assertEquals(null, receivedBody.get());
+        assertNull(receivedBody.get());
     }
 }

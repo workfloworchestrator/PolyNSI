@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -47,5 +49,18 @@ class DdsPropertiesTest {
     @Test
     void noHrefWithoutABaseUrl() {
         assertThrows(IllegalStateException.class, () -> new DdsProperties().subscriptionHref("abc"));
+    }
+
+    // At bind time, so that the error names the property, as for the base URL.
+    @ParameterizedTest
+    @ValueSource(strings = {"dds.example.org", "/dds/", "ftp://dds.example.org/"})
+    void aCallbackPrefixThatIsNoHttpUrlFailsAtStartup(String prefix) {
+        assertThrows(
+                IllegalArgumentException.class, () -> new DdsProperties().setAllowedCallbackPrefixes(List.of(prefix)));
+    }
+
+    @Test
+    void suPAGetsTenSecondsToAnswerByDefault() {
+        assertEquals(Duration.ofSeconds(10), new DdsProperties().getGrpcDeadline());
     }
 }

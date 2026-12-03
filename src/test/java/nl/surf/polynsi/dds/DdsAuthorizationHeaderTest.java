@@ -2,9 +2,9 @@ package nl.surf.polynsi.dds;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -58,7 +58,6 @@ class DdsAuthorizationHeaderTest {
 
     @BeforeEach
     void stubSuPA() {
-        when(discoveryProvider.withDeadlineAfter(anyLong(), any())).thenReturn(discoveryProvider);
         when(discoveryProvider.getDocument(any())).thenReturn(Document.getDefaultInstance());
         when(discoveryProvider.getSubscription(any())).thenReturn(Subscription.getDefaultInstance());
     }
@@ -147,6 +146,6 @@ class DdsAuthorizationHeaderTest {
         assertTrue(messages.get(1).contains("DDS GET /topology;x=y: status 403"), messages.get(1));
         assertTrue(messages.get(1).contains("client CN=evil,O=Evil,C=XX"), messages.get(1));
         assertTrue(messages.get(2).contains("DDS GET /dds/unknown: status 403"), messages.get(2));
-        assertTrue(!messages.get(2).contains("client"), messages.get(2));
+        assertFalse(messages.get(2).contains("client"), messages.get(2));
     }
 }

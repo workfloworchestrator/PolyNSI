@@ -17,13 +17,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * Logs every call on the DDS paths: what was asked, the status, the version of the document or the subscription, and
  * the client DN when DdsAuthorization found one. The version is the one SuPA, nsi-dds and nsi-pce log as well.
  *
- * It runs outside DdsAuthorization, so that it logs a refused call too.
+ * It runs outside DdsAuthorization (order 110), so that it logs a refused call too.
  */
 @Component
-@Order(DdsRequestLogFilter.ORDER)
+@Order(100)
 public class DdsRequestLogFilter extends OncePerRequestFilter {
-
-    static final int ORDER = 100;
 
     private static final Logger LOG = Logger.getLogger(DdsRequestLogFilter.class.getName());
 

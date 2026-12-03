@@ -4,6 +4,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
 /*
@@ -13,11 +14,8 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "polynsi.dds")
 public class DdsProperties {
 
-    // Media type of the DDS protocol, in requests and answers.
     public static final String MEDIA_TYPE = "application/vnd.ogf.nsi.dds.v1+xml";
-
-    // How long SuPA gets to answer a call. The Jetty threads that wait for it also serve /soap.
-    public static final Duration GRPC_DEADLINE = Duration.ofSeconds(10);
+    public static final MediaType DDS_MEDIA_TYPE = MediaType.parseMediaType(MEDIA_TYPE);
 
     private String path = "/dds";
     private String discoveryPath = "/discovery";
@@ -25,6 +23,7 @@ public class DdsProperties {
     private String externalBaseUrl;
     private List<String> allowedCallbackPrefixes = List.of();
     private List<String> distinguishedNames = List.of();
+    private Duration grpcDeadline = Duration.ofSeconds(10);
 
     public String getPath() {
         return path;
@@ -50,13 +49,12 @@ public class DdsProperties {
         this.topologyPath = topologyPath;
     }
 
-    // The subscription resources start here, as nsi-dds sees them. Without it the subscription API is off.
     public String getExternalBaseUrl() {
         return externalBaseUrl;
     }
 
-    // A blank value counts as unset. Anything else must be an absolute http(s) URL, or PolyNSI does not start: so the
-    // subscription API is on exactly when this is not null, and SubscriptionController is on for the same values.
+    // Blank is unset, which turns the subscription API off. Anything else must be an absolute http(s) URL, or PolyNSI
+    // does not start: so the API is on exactly when this is not null, as SubscriptionController's condition says.
     public void setExternalBaseUrl(String externalBaseUrl) {
         String url = externalBaseUrl == null ? "" : externalBaseUrl.trim();
         if (!url.isEmpty()) requireHttpUrl(url);
@@ -83,18 +81,25 @@ public class DdsProperties {
     }
 
     public void setAllowedCallbackPrefixes(List<String> allowedCallbackPrefixes) {
+        allowedCallbackPrefixes.forEach(DdsProperties::requireHttpUrl);
         this.allowedCallbackPrefixes = allowedCallbackPrefixes;
     }
 
-    // Subject DNs of the clients of the DDS endpoints, checked when `authorize-dn-type` is not `no`. Not the DNs of
-    // the SOAP clients: those are in `nl.surf.polynsi.client.certificate.distinguished-names`.
-    // Set it with indexed properties, one DN per index: Spring splits a plain comma-separated value at every comma,
-    // so `CN=a,O=b,C=NL` would become the three DNs `CN=a`, `O=b` and `C=NL`.
+    // Not the SOAP DNs. One DN per index: a plain comma-separated value is split at every comma (see README).
     public List<String> getDistinguishedNames() {
         return distinguishedNames;
     }
 
     public void setDistinguishedNames(List<String> distinguishedNames) {
         this.distinguishedNames = distinguishedNames;
+    }
+
+    // How long SuPA gets to answer a call: the Jetty thread that waits for it also serves /soap.
+    public Duration getGrpcDeadline() {
+        return grpcDeadline;
+    }
+
+    public void setGrpcDeadline(Duration grpcDeadline) {
+        this.grpcDeadline = grpcDeadline;
     }
 }

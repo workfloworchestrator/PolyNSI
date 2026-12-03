@@ -14,10 +14,21 @@ import javax.security.auth.x500.X500Principal;
  */
 public class ClientDnResolver {
 
-    // The DN cannot be found; the message says why.
+    // The DN cannot be found; the message says why. `received` is the header value that could not be read, if any.
     public static class Failure extends RuntimeException {
+        private final String received;
+
         public Failure(String message) {
+            this(message, null);
+        }
+
+        public Failure(String message, String received) {
             super(message);
+            this.received = received;
+        }
+
+        public String getReceived() {
+            return received;
         }
     }
 
@@ -53,7 +64,7 @@ public class ClientDnResolver {
         try {
             return ClientPrincipals.parsePrincipal(headerValue);
         } catch (Exception e) {
-            throw new Failure(headerName() + " header does not contain valid RFC2253 name");
+            throw new Failure(headerName() + " header does not contain valid RFC2253 name", headerValue);
         }
     }
 
@@ -64,7 +75,7 @@ public class ClientDnResolver {
             // A chain is sent as comma-separated PEM blocks with the client (leaf)
             // certificate first, intermediates following. (Undocumented by Traefik.)
             // https://github.com/keycloak/keycloak/issues/46395#issuecomment-3915177071
-            String base64String = headerValue.contains(",") ? headerValue.split("[,]")[0] : headerValue;
+            String base64String = headerValue.split(",")[0];
             // CertificateFactory accepts a Base64 certificate bounded by the BEGIN/END
             // markers; line wrapping is not required.
             // https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/CertificateFactory.html#generateCertificate(java.io.InputStream)
@@ -75,7 +86,7 @@ public class ClientDnResolver {
             return cert.getSubjectX500Principal();
         } catch (Exception e) {
             LOG.fine("Error processing PEM cert: " + e.getMessage());
-            throw new Failure(headerName() + " header does not contain valid PEM certificate");
+            throw new Failure(headerName() + " header does not contain valid PEM certificate", headerValue);
         }
     }
 
@@ -89,7 +100,7 @@ public class ClientDnResolver {
             LOG.fine("Expected HTTP header " + headerName() + " missing.");
             throw new Failure(headerName() + " header not found on HTTP request");
         }
-        LOG.fine("Found HTTP header " + headerName() + ": " + headerValue);
+        LOG.fine(() -> "Found HTTP header " + headerName() + ": " + headerValue);
         return headerValue;
     }
 }

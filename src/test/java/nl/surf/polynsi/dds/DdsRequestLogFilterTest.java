@@ -1,10 +1,14 @@
 package nl.surf.polynsi.dds;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
 import javax.security.auth.x500.X500Principal;
 import org.junit.jupiter.api.Test;
@@ -43,7 +47,7 @@ class DdsRequestLogFilterTest {
         List<String> messages = logged(new MockHttpServletRequest("GET", "/topology"), new MockFilterChain());
 
         assertEquals(1, messages.size());
-        assertTrue(!messages.getFirst().contains("client"), messages.getFirst());
+        assertFalse(messages.getFirst().contains("client"), messages.getFirst());
     }
 
     // A path parameter does not hide a DDS call from the log.
@@ -66,11 +70,9 @@ class DdsRequestLogFilterTest {
 
     @Test
     void anExceptionThatLeavesTheFilterIsLoggedAsStatus500() throws Exception {
-        MockFilterChain failing = new MockFilterChain(new jakarta.servlet.http.HttpServlet() {
+        MockFilterChain failing = new MockFilterChain(new HttpServlet() {
             @Override
-            protected void service(
-                    jakarta.servlet.http.HttpServletRequest request, jakarta.servlet.http.HttpServletResponse response)
-                    throws ServletException {
+            protected void service(HttpServletRequest request, HttpServletResponse response) throws ServletException {
                 throw new ServletException("broken");
             }
         });

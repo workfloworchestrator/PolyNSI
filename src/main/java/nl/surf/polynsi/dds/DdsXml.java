@@ -19,7 +19,9 @@ import nl.surf.polynsi.dds.types.ObjectFactory;
 import nl.surf.polynsi.dds.types.SubscriptionListType;
 import nl.surf.polynsi.dds.types.SubscriptionRequestType;
 import nl.surf.polynsi.dds.types.SubscriptionType;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 /*
  * Reads and writes the messages of the NSI DDS protocol (ogf_nsi_discovery_protocol_v1_0.xsd).
@@ -27,7 +29,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class DdsXml {
 
-    private static final ObjectFactory FACTORY = new ObjectFactory();
+    // Stateless and shared by the classes that build DDS messages.
+    static final ObjectFactory FACTORY = new ObjectFactory();
 
     private final JAXBContext context;
     private final DatatypeFactory datatypes;
@@ -53,7 +56,7 @@ public class DdsXml {
                             SubscriptionRequestType.class)
                     .getValue();
         } catch (JAXBException | XMLStreamException | RuntimeException e) {
-            throw new DdsException(400, "invalid subscriptionRequest: " + e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid subscriptionRequest: " + e.getMessage());
         }
     }
 
@@ -71,12 +74,12 @@ public class DdsXml {
         return write(FACTORY.createNotifications(notifications));
     }
 
-    public byte[] error(int status, String label, String description, String resource) {
+    public byte[] error(HttpStatus status, String description, String resource) {
         ErrorType error = FACTORY.createErrorType();
         error.setId(UUID.randomUUID().toString());
         error.setDate(timestamp(Instant.now()));
-        error.setCode(status);
-        error.setLabel(label);
+        error.setCode(status.value());
+        error.setLabel(status.getReasonPhrase());
         error.setDescription(description);
         error.setResource(resource);
         return write(FACTORY.createError(error));

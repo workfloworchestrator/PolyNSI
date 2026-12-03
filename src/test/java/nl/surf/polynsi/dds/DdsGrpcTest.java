@@ -1,38 +1,42 @@
 package nl.surf.polynsi.dds;
 
+import static nl.surf.polynsi.dds.DdsTestData.ID;
+import static nl.surf.polynsi.dds.DdsTestData.topologyDocument;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.google.protobuf.ByteString;
-import com.google.protobuf.Timestamp;
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
+import io.grpc.StatusRuntimeException;
 import io.grpc.netty.NettyChannelBuilder;
 import io.grpc.stub.StreamObserver;
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
+import java.time.Duration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.ogf.nsi.grpc.discovery.DeleteSubscriptionResponse;
 import org.ogf.nsi.grpc.discovery.DiscoveryProviderGrpc;
 import org.ogf.nsi.grpc.discovery.DiscoveryRequesterGrpc;
 import org.ogf.nsi.grpc.discovery.Document;
 import org.ogf.nsi.grpc.discovery.DocumentEvent;
-import org.ogf.nsi.grpc.discovery.DocumentType;
 import org.ogf.nsi.grpc.discovery.GetDocumentRequest;
 import org.ogf.nsi.grpc.discovery.NotifyRequest;
 import org.ogf.nsi.grpc.discovery.NotifyResponse;
 import org.ogf.nsi.grpc.discovery.Subscription;
+import org.ogf.nsi.grpc.discovery.SubscriptionIdRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.TestSocketUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
 /*
@@ -43,15 +47,17 @@ import org.springframework.test.web.servlet.MockMvc;
         properties = {
             "polynsi.dds.external-base-url=https://nsi.example.org/dds",
             "polynsi.dds.allowed-callback-prefixes[0]=https://dds.example.org/",
+            "polynsi.dds.grpc-deadline=2s",
         })
 @AutoConfigureMockMvc
 class DdsGrpcTest {
 
     private static final int DOCUMENT_SIZE = 6 * 1024 * 1024;
+    private static final long STALL_MILLIS = 8000;
 
-    // An older SuPA: it serves GetDocument and has not heard of the subscription calls.
+    // An older SuPA: it serves GetDocument, has not heard of most subscription calls, and stalls on DeleteSubscription.
     private static final Server suPA = startSuPA();
-    private static final int polyNsiGrpcPort = freePort();
+    private static final int polyNsiGrpcPort = TestSocketUtils.findAvailableTcpPort();
 
     private static Server startSuPA() {
         try {
@@ -62,17 +68,21 @@ class DdsGrpcTest {
                             observer.onNext(document());
                             observer.onCompleted();
                         }
+
+                        @Override
+                        public void deleteSubscription(
+                                SubscriptionIdRequest request, StreamObserver<DeleteSubscriptionResponse> observer) {
+                            try {
+                                Thread.sleep(STALL_MILLIS);
+                                observer.onNext(DeleteSubscriptionResponse.getDefaultInstance());
+                                observer.onCompleted();
+                            } catch (InterruptedException | StatusRuntimeException e) {
+                                // The client gave up, or the server is shutting down.
+                            }
+                        }
                     })
                     .build()
                     .start();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static int freePort() {
-        try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
-            return socket.getLocalPort();
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -91,16 +101,7 @@ class DdsGrpcTest {
     }
 
     private static Document document() {
-        return Document.newBuilder()
-                .setType(DocumentType.DOCUMENT_TYPE_TOPOLOGY)
-                .setId("urn:ogf:network:example.org:2026")
-                .setNsa("urn:ogf:network:example.org:2026:nsa:supa")
-                .setVersion(Timestamp.newBuilder()
-                        .setSeconds(Instant.parse("2026-12-03T13:44:27Z").getEpochSecond()))
-                .setExpires(Timestamp.newBuilder()
-                        .setSeconds(Instant.parse("2026-12-10T13:44:27Z").getEpochSecond()))
-                .setContent(ByteString.copyFrom("x".repeat(DOCUMENT_SIZE), StandardCharsets.US_ASCII))
-                .build();
+        return topologyDocument(ByteString.copyFrom("x".repeat(DOCUMENT_SIZE), StandardCharsets.US_ASCII));
     }
 
     @Autowired
@@ -128,8 +129,18 @@ class DdsGrpcTest {
                                 </d:subscriptionRequest>"""))
                 .andExpect(status().isServiceUnavailable());
 
-        mvc.perform(get("/dds/subscriptions/0c3f7a52-39e4-4b1c-9d6e-5b1a7a0d2f10"))
-                .andExpect(status().isServiceUnavailable());
+        mvc.perform(get("/dds/subscriptions/" + ID)).andExpect(status().isServiceUnavailable());
+    }
+
+    // The deadline comes from DiscoveryDeadlineInterceptor, which the channel applies to the discovery calls.
+    @Test
+    void aSuPAThatStallsIsGivenUpOnAfterTheDeadline() throws Exception {
+        long started = System.nanoTime();
+
+        mvc.perform(delete("/dds/subscriptions/" + ID)).andExpect(status().isServiceUnavailable());
+
+        long millis = Duration.ofNanos(System.nanoTime() - started).toMillis();
+        assertTrue(millis < STALL_MILLIS / 2, "answered after " + millis + " ms");
     }
 
     @Test
@@ -141,9 +152,7 @@ class DdsGrpcTest {
         try {
             NotifyResponse response = DiscoveryRequesterGrpc.newBlockingStub(channel)
                     .notify(NotifyRequest.newBuilder()
-                            .setSubscription(Subscription.newBuilder()
-                                    .setId("0c3f7a52-39e4-4b1c-9d6e-5b1a7a0d2f10")
-                                    .setCallback("https://evil.example/n"))
+                            .setSubscription(Subscription.newBuilder().setId(ID).setCallback("https://evil.example/n"))
                             .setProviderId("urn:ogf:network:example.org:2026:nsa:supa")
                             .setEvent(DocumentEvent.DOCUMENT_EVENT_NEW)
                             .addDocuments(document())

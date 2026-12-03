@@ -4,7 +4,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Value;
+import nl.surf.polynsi.SoapClientSsl;
 import org.springframework.stereotype.Component;
 
 /*
@@ -21,12 +21,11 @@ public class CallbackPolicy {
     private final List<URI> prefixes;
     private final boolean sslRequired;
 
-    public CallbackPolicy(
-            DdsProperties properties, @Value("${polynsi.soap.client.ssl.required:false}") boolean sslRequired) {
+    public CallbackPolicy(DdsProperties properties, SoapClientSsl soapClientSsl) {
         this.prefixes = properties.getAllowedCallbackPrefixes().stream()
                 .map(DdsProperties::requireHttpUrl)
                 .toList();
-        this.sslRequired = sslRequired;
+        this.sslRequired = soapClientSsl.required();
     }
 
     public boolean allows(String callback) {

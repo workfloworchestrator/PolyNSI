@@ -4,10 +4,10 @@ import io.grpc.StatusRuntimeException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.logging.Logger;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 /*
  * Answers a failed DDS request with an HTTP error status and an `error` element.
@@ -23,9 +23,9 @@ public class DdsExceptionHandler {
         this.xml = xml;
     }
 
-    @ExceptionHandler(DdsException.class)
-    public ResponseEntity<byte[]> handle(DdsException e, HttpServletRequest request) {
-        return answer(e.getStatus(), e.getMessage(), request);
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<byte[]> handle(ResponseStatusException e, HttpServletRequest request) {
+        return answer(HttpStatus.valueOf(e.getStatusCode().value()), e.getReason(), request);
     }
 
     /*
@@ -34,12 +34,12 @@ public class DdsExceptionHandler {
      */
     @ExceptionHandler(StatusRuntimeException.class)
     public ResponseEntity<byte[]> handle(StatusRuntimeException e, HttpServletRequest request) {
-        int status =
+        HttpStatus status =
                 switch (e.getStatus().getCode()) {
-                    case NOT_FOUND -> 404;
-                    case INVALID_ARGUMENT -> 400;
-                    case UNIMPLEMENTED, UNAVAILABLE, DEADLINE_EXCEEDED -> 503;
-                    default -> 502;
+                    case NOT_FOUND -> HttpStatus.NOT_FOUND;
+                    case INVALID_ARGUMENT -> HttpStatus.BAD_REQUEST;
+                    case UNIMPLEMENTED, UNAVAILABLE, DEADLINE_EXCEEDED -> HttpStatus.SERVICE_UNAVAILABLE;
+                    default -> HttpStatus.BAD_GATEWAY;
                 };
         String answer = "SuPA answered " + e.getStatus().getCode();
         LOG.warning("DDS %s %s: %s%s"
@@ -53,10 +53,9 @@ public class DdsExceptionHandler {
         return answer(status, answer, request);
     }
 
-    private ResponseEntity<byte[]> answer(int status, String description, HttpServletRequest request) {
-        HttpStatus httpStatus = HttpStatus.valueOf(status);
-        return ResponseEntity.status(httpStatus)
-                .contentType(MediaType.parseMediaType(DdsProperties.MEDIA_TYPE))
-                .body(xml.error(status, httpStatus.getReasonPhrase(), description, request.getRequestURI()));
+    private ResponseEntity<byte[]> answer(HttpStatus status, String description, HttpServletRequest request) {
+        return ResponseEntity.status(status)
+                .contentType(DdsProperties.DDS_MEDIA_TYPE)
+                .body(xml.error(status, description, request.getRequestURI()));
     }
 }
