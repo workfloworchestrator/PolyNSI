@@ -389,3 +389,59 @@ See
 >    header from inbound external requests, so a client cannot spoof it.
 > The same applies to `nginx-tls-client-subject-dn` and the `ssl-client-subject-dn`
 > header.
+
+## NSI DDS provider function
+
+PolyNSI can serve the discovery and topology documents of the gRPC based NSA (SuPA) and act as a provider-only peer of
+the NSI Document Distribution Service (nsi-dds). nsi-dds then subscribes to the NSA and gets a notification when a
+document changes, instead of polling it. PolyNSI keeps no state: SuPA holds the documents and the subscriptions, and
+PolyNSI translates between HTTP and gRPC (`src/main/proto/discovery.proto`, a copy of SuPA's).
+
+| HTTP (nsi-dds, polling peers) | gRPC to SuPA (`DiscoveryProvider`) |
+|---|---|
+| `GET /discovery`, `GET /topology` | `GetDocument` |
+| `POST /dds/subscriptions` | `AddSubscription` |
+| `GET /dds/subscriptions?requesterId=` | `ListSubscriptions` |
+| `GET /dds/subscriptions/{id}` | `GetSubscription` |
+| `DELETE /dds/subscriptions/{id}` | `DeleteSubscription` |
+
+| gRPC from SuPA (`DiscoveryRequester`) | HTTP |
+|---|---|
+| `Notify` | `POST` of the notification to the callback of the subscription |
+
+The documents carry `Last-Modified` (the version) and answer `304` to `If-Modified-Since`. `Notify` returns the HTTP
+status of the callback, or status 0 and the error when there was no HTTP answer; SuPA decides what to do with it. A SuPA
+that does not provide discovery (an older one, or with the function off) makes every call answer `503`: keep routing
+`/discovery` and `/topology` to SuPA until SuPA is upgraded. SuPA gets 10 seconds to answer a call.
+
+`GET /dds/subscriptions` needs the `requesterId` query parameter. The `filter` of a subscription request is ignored: a
+subscriber gets a notification for every document.
+
+| Property | Default | |
+|---|---|---|
+| `polynsi.dds.external-base-url` | none | The URL of `polynsi.dds.path` as nsi-dds reaches it, never a pod address. The subscription `href` is `<external-base-url>/subscriptions/{id}`, the same string in every answer and notification, because nsi-dds compares them. The subscription API is off while this is unset or blank; anything else must be an absolute http(s) URL, or PolyNSI does not start. |
+| `polynsi.dds.allowed-callback-prefixes` | none | Callback URLs that may be subscribed. A subscription with another callback gets `403`, and `Notify` sends nothing to it. With no prefixes nothing is allowed. |
+| `polynsi.dds.path` | `/dds` | Base path of the subscription API. |
+| `polynsi.dds.discovery-path` | `/discovery` | Path of the discovery document. |
+| `polynsi.dds.topology-path` | `/topology` | Path of the topology document. |
+
+A prefix covers a callback with the same scheme, host and port and a path at or below the prefix path. Notifications are
+sent with the client certificate of the `nsi-soap-client` SSL bundle, which is looked up on every call like the SOAP
+replies, and `polynsi.soap.client.ssl.required=true` allows https callbacks only. Without the allow-list any client
+could make PolyNSI POST with its client certificate to a URL of its choice.
+
+nsi-dds sends its requests gzip-compressed; PolyNSI inflates them (at most 64 KiB). The DDS paths have no authorization of
+their own: DN authorization with `nl.surf.polynsi.client.certificate.*` applies to the SOAP service only, so the edge has
+to require the client certificate for them, as it does for `/soap`. The gRPC ports are plaintext: limit them with a
+NetworkPolicy.
+
+A topology document is about 1.5-1.9 KB per STP, and a notification carries whole documents. The gRPC message limit is
+4 MiB by default, roughly 2,200 STPs, and the shipped `application.properties` raises it for both directions:
+
+```properties
+spring.grpc.server.inbound.message.max-size=16MB
+spring.grpc.client.channel.connection-provider.inbound.message.max-size=16MB
+```
+
+Every DDS call and every notification is logged at INFO, with the version of the document as SuPA, nsi-dds and nsi-pce
+log it, so one change can be followed through all of them.

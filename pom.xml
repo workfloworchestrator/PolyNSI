@@ -122,6 +122,11 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- Generate throw-away X.509 client certificates in tests (no shipped runtime use) -->
         <dependency>
             <groupId>org.bouncycastle</groupId>
@@ -225,6 +230,30 @@
                                     </extraargs>
                                 </wsdlOption>
                             </wsdlOptions>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- JAXB types for the NSI DDS protocol (cxf-codegen-plugin 4 has no xsdtojava goal) -->
+            <plugin>
+                <groupId>org.jvnet.jaxb</groupId>
+                <artifactId>jaxb-maven-plugin</artifactId>
+                <version>4.0.16</version>
+                <executions>
+                    <execution>
+                        <id>generate-dds-types</id>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                        <configuration>
+                            <schemaDirectory>${basedir}/src/main/resources/wsdl/discovery</schemaDirectory>
+                            <schemaIncludes>
+                                <include>ogf_nsi_discovery_protocol_v1_0.xsd</include>
+                            </schemaIncludes>
+                            <generatePackage>nl.surf.polynsi.dds.types</generatePackage>
+                            <generateDirectory>${project.build.directory}/generated-sources/dds</generateDirectory>
+                            <episode>false</episode>
                         </configuration>
                     </execution>
                 </executions>

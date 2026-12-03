@@ -59,6 +59,8 @@ ingress:
           pathType: ImplementationSpecific
           serviceName: polynsi
           servicePort: 80
+        # SuPA serves its own documents. Once SuPA provides discovery over gRPC (dds_provider_enabled), PolyNSI can
+        # serve them instead: route /discovery and /topology to polynsi, see README.md (NSI DDS provider function).
         - path: /discovery
           pathType: ImplementationSpecific
           serviceName: supa
@@ -66,6 +68,10 @@ ingress:
         - path: /topology
           pathType: ImplementationSpecific
           serviceName: supa
+          servicePort: 80
+        - path: /dds
+          pathType: ImplementationSpecific
+          serviceName: polynsi
           servicePort: 80
   tls: []
   #  - secretName: chart-example-tls
@@ -102,6 +108,14 @@ httpRoute:
             value: /topology
       backendRefs:
         - name: supa
+          port: 80
+          weight: 1
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /dds
+      backendRefs:
+        - name: polynsi
           port: 80
           weight: 1
 
@@ -192,8 +206,13 @@ config:
       nl.surf.polynsi.client.certificate.distinguished-names[2]=CN=CertC,OU=Dept Z,O=Company 3,C=NL
       server.port=8080
       spring.grpc.server.port=9090
+      spring.grpc.server.inbound.message.max-size=16MB
       spring.grpc.client.channel.connection-provider.target=static://localhost:50051
       spring.grpc.client.channel.connection-provider.ssl.enabled=false
+      spring.grpc.client.channel.connection-provider.inbound.message.max-size=16MB
+      # NSI DDS provider function, the subscription API is off until external-base-url is set (see README.md)
+      #polynsi.dds.external-base-url=https://chart-example.local/dds
+      #polynsi.dds.allowed-callback-prefixes[0]=https://dds.example.org/dds/
     logback-spring.xml: |-
       <configuration>
           <include resource="org/springframework/boot/logging/logback/defaults.xml"/>

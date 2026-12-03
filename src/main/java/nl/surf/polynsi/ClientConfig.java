@@ -8,6 +8,7 @@ import org.apache.cxf.Bus;
 import org.apache.cxf.logging.FaultListener;
 import org.apache.cxf.message.Message;
 import org.ogf.nsi.grpc.connection.provider.ConnectionProviderGrpc;
+import org.ogf.nsi.grpc.discovery.DiscoveryProviderGrpc;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,7 +24,7 @@ Boot's dependency injection. It makes searching for things a little difficult.
 @ImportGrpcClients(
         basePackages = "org.ogf.nsi.grpc",
         target = "connection-provider",
-        types = ConnectionProviderGrpc.class)
+        types = {ConnectionProviderGrpc.class, DiscoveryProviderGrpc.class})
 public class ClientConfig {
 
     @Autowired
