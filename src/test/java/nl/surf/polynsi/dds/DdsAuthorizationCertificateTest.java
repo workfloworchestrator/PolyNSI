@@ -1,0 +1,60 @@
+package nl.surf.polynsi.dds;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.security.cert.X509Certificate;
+import nl.surf.polynsi.TestCertificates;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.ogf.nsi.grpc.discovery.DiscoveryProviderGrpc;
+import org.ogf.nsi.grpc.discovery.Document;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/*
+ * With TLS terminated on PolyNSI the DN is the one of the client certificate that Jetty verified, which the servlet
+ * container passes on as a request attribute. DdsAuthorizationTypesTest covers the rest for every type.
+ */
+@SpringBootTest(
+        properties = {
+            "nl.surf.polynsi.client.certificate.authorize-dn-type=jakarta-servlet-tls-client-cert",
+            "polynsi.dds.distinguished-names[0]=CN=nsi-dds,O=SURF,C=NL",
+            "spring.grpc.server.port=0",
+        })
+@AutoConfigureMockMvc
+class DdsAuthorizationCertificateTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @MockitoBean
+    private DiscoveryProviderGrpc.DiscoveryProviderBlockingStub discoveryProvider;
+
+    @BeforeEach
+    void stubSuPA() {
+        when(discoveryProvider.getDocument(any())).thenReturn(Document.getDefaultInstance());
+    }
+
+    private static MockHttpServletRequestBuilder topologyAs(String distinguishedName) {
+        X509Certificate certificate = TestCertificates.selfSigned(distinguishedName);
+        return get("/topology")
+                .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[] {certificate});
+    }
+
+    @Test
+    void theListedCertificateIsServed() throws Exception {
+        mvc.perform(topologyAs("CN=nsi-dds,O=SURF,C=NL")).andExpect(status().isOk());
+    }
+
+    @Test
+    void aCertificateThatIsNotListedIsRefused() throws Exception {
+        mvc.perform(topologyAs("CN=evil,O=Evil,C=XX")).andExpect(status().isForbidden());
+    }
+}

@@ -389,3 +389,93 @@ See
 >    header from inbound external requests, so a client cannot spoof it.
 > The same applies to `nginx-tls-client-subject-dn` and the `ssl-client-subject-dn`
 > header.
+
+## NSI DDS provider function
+
+PolyNSI can serve the discovery and topology documents of the gRPC based NSA (SuPA) and act as a provider-only peer of
+the NSI Document Distribution Service (nsi-dds). nsi-dds then subscribes to the NSA and gets a notification when a
+document changes, instead of polling it. PolyNSI keeps no state: SuPA holds the documents and the subscriptions, and
+PolyNSI translates between HTTP and gRPC (`src/main/proto/discovery.proto`, a copy of SuPA's).
+
+| HTTP (nsi-dds, polling peers) | gRPC to SuPA (`DiscoveryProvider`) |
+|---|---|
+| `GET /discovery`, `GET /topology` | `GetDocument` |
+| `POST /dds/subscriptions` | `AddSubscription` |
+| `GET /dds/subscriptions?requesterId=` | `ListSubscriptions` |
+| `GET /dds/subscriptions/{id}` | `GetSubscription` |
+| `DELETE /dds/subscriptions/{id}` | `DeleteSubscription` |
+
+| gRPC from SuPA (`DiscoveryRequester`) | HTTP |
+|---|---|
+| `Notify` | `POST` of the notification to the callback of the subscription |
+
+The documents carry `Last-Modified` (the version) and answer `304` to `If-Modified-Since`. `Notify` returns the HTTP
+status of the callback, or status 0 and the error when there was no HTTP answer; SuPA decides what to do with it. A SuPA
+that does not provide discovery (an older one, or with the function off) makes every call answer `503`: keep routing
+`/discovery` and `/topology` to SuPA until SuPA is upgraded. SuPA gets `polynsi.dds.grpc-deadline` to answer a call.
+
+`GET /dds/subscriptions` needs the `requesterId` query parameter. The `filter` of a subscription request is ignored: a
+subscriber gets a notification for every document.
+
+| Property | Default | |
+|---|---|---|
+| `polynsi.dds.external-base-url` | none | The URL of `polynsi.dds.path` as nsi-dds reaches it, never a pod address. The subscription `href` is `<external-base-url>/subscriptions/{id}`, the same string in every answer and notification, because nsi-dds compares them. The subscription API is off while this is unset or blank; anything else must be an absolute http(s) URL, or PolyNSI does not start. |
+| `polynsi.dds.distinguished-names` | none | Subject DNs of the clients of the DDS endpoints, checked when `authorize-dn-type` is not `no`. See below. |
+| `polynsi.dds.allowed-callback-prefixes` | none | Callback URLs that may be subscribed. A subscription with another callback gets `403`, and `Notify` sends nothing to it. With no prefixes nothing is allowed. |
+| `polynsi.dds.path` | `/dds` | Base path of the subscription API. |
+| `polynsi.dds.discovery-path` | `/discovery` | Path of the discovery document. |
+| `polynsi.dds.topology-path` | `/topology` | Path of the topology document. |
+| `polynsi.dds.grpc-deadline` | `10s` | How long SuPA gets to answer a DDS call, so that a stalled SuPA does not hold the threads that also serve `/soap`. The SOAP-to-gRPC calls on the same channel have no deadline. |
+
+A prefix covers a callback with the same scheme, host and port and a path at or below the prefix path. Notifications are
+sent with the client certificate of the `nsi-soap-client` SSL bundle, which is looked up on every call like the SOAP
+replies, and `polynsi.soap.client.ssl.required=true` allows https callbacks only. Without the allow-list any client
+could make PolyNSI POST with its client certificate to a URL of its choice.
+
+nsi-dds sends its requests gzip-compressed; PolyNSI inflates them (at most 64 KiB). The gRPC ports are plaintext: limit
+them with a NetworkPolicy.
+
+### Who may use the DDS endpoints
+
+In a typical deployment the SOAP service has one client, the aggregator, and the DDS endpoints have another, the nsi-dds
+in front of PolyNSI. So the DDS endpoints have a list of their own. When `nl.surf.polynsi.client.certificate.authorize-dn-type`
+is not `no`, only the clients in `polynsi.dds.distinguished-names` can use `/dds`, `/discovery` and `/topology`. Any other
+client gets `403` with an `error` element, for every request on those paths and below them: also for an unknown path,
+`OPTIONS` and a method that is not supported. A path parameter (`/topology;x=y`) or an encoded character does not get a
+client past the check. The DN is found where `authorize-dn-type` says, as for SOAP, and is written the same way as in
+the SOAP list, most significant part last:
+
+```properties
+nl.surf.polynsi.client.certificate.authorize-dn-type=jakarta-servlet-tls-client-cert
+nl.surf.polynsi.client.certificate.distinguished-names[0]=CN=safnari,O=Company 1,C=NL
+polynsi.dds.distinguished-names[0]=CN=nsi-dds,O=Company 1,C=NL
+```
+
+Set the list with indexed properties, one DN per index, as above. A plain comma-separated value is split at every comma,
+so `polynsi.dds.distinguished-names=CN=nsi-dds,O=Company 1,C=NL` becomes the three entries `CN=nsi-dds`, `O=Company 1`
+and `C=NL`, none of which matches a client.
+
+With the subscription API on and an empty list PolyNSI does not start. With the API off, an empty list makes the
+documents refuse every client, and PolyNSI says so at startup. With `authorize-dn-type=no` nothing is checked, and
+whoever reaches the endpoints can use them.
+
+* **TLS terminated on PolyNSI** (`jakarta-servlet-tls-client-cert`): with `server.ssl.client-auth=need` Jetty requires a
+  certificate from a trusted CA for every path, and the list narrows that down to the nsi-dds. With `want` a client
+  without a certificate gets `403` instead of a failed TLS handshake.
+* **Behind a proxy** (`nginx-…` and `traefik-…` types): the proxy has to verify the client certificate and set or
+  overwrite the DN header on `/dds`, `/discovery` and `/topology` too, because PolyNSI trusts that header (see the
+  warning above). On a route where the proxy does not, the header is missing, or a client can forge it.
+
+A topology document is about 1.5-1.9 KB per STP, and a notification carries whole documents. The gRPC message limit is
+4 MiB by default, roughly 2,200 STPs, and the shipped `application.properties` raises it for both directions:
+
+```properties
+spring.grpc.server.inbound.message.max-size=16MB
+spring.grpc.client.channel.connection-provider.inbound.message.max-size=16MB
+```
+
+Every DDS call and every notification is logged at INFO, with the version of the document as SuPA, nsi-dds and nsi-pce
+log it, so one change can be followed through all of them. A call line shows the client DN when `authorize-dn-type`
+finds one. A refused call also gets a WARNING with the reason and, for the header types, what the proxy sent, cut off at
+120 characters. The finer detail of the DN lookup, shared with SOAP, is logged at FINE by
+`nl.surf.polynsi.ClientDnResolver`.

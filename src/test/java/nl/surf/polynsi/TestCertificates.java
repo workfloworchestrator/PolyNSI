@@ -23,11 +23,11 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
  * certificate minted from a DN string is byte-identical to that same string configured as an allowed DN
  * (this matters for attribute types such as organizationIdentifier that X500Principal compares by raw DER).
  */
-final class TestCertificates {
+public final class TestCertificates {
 
     private TestCertificates() {}
 
-    static X509Certificate selfSigned(String distinguishedName) {
+    public static X509Certificate selfSigned(String distinguishedName) {
         try {
             X500Principal subject = ClientPrincipals.parsePrincipal(distinguishedName);
             KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
@@ -50,7 +50,7 @@ final class TestCertificates {
 
     // Mimic Traefik's X-Forwarded-Tls-Client-Cert header: base64 DER per cert, comma-separated,
     // PEM delimiters and newlines stripped.
-    static String traefikHeader(X509Certificate... chain) {
+    public static String traefikHeader(X509Certificate... chain) {
         return Arrays.stream(chain).map(TestCertificates::base64Der).collect(Collectors.joining(","));
     }
 
