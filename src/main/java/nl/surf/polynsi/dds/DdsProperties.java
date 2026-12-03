@@ -55,11 +55,12 @@ public class DdsProperties {
         return externalBaseUrl;
     }
 
-    // A blank value counts as unset. Anything else must be an absolute http(s) URL, or PolyNSI does not start.
+    // A blank value counts as unset. Anything else must be an absolute http(s) URL, or PolyNSI does not start: so the
+    // subscription API is on exactly when this is not null, and SubscriptionController is on for the same values.
     public void setExternalBaseUrl(String externalBaseUrl) {
-        String url = externalBaseUrl == null ? "" : externalBaseUrl.trim().replaceAll("/+$", "");
+        String url = externalBaseUrl == null ? "" : externalBaseUrl.trim();
         if (!url.isEmpty()) requireHttpUrl(url);
-        this.externalBaseUrl = url.isEmpty() ? null : url;
+        this.externalBaseUrl = url.isEmpty() ? null : url.replaceAll("/+$", "");
     }
 
     static URI requireHttpUrl(String url) {
@@ -87,6 +88,8 @@ public class DdsProperties {
 
     // Subject DNs of the clients of the DDS endpoints, checked when `authorize-dn-type` is not `no`. Not the DNs of
     // the SOAP clients: those are in `nl.surf.polynsi.client.certificate.distinguished-names`.
+    // Set it with indexed properties, one DN per index: Spring splits a plain comma-separated value at every comma,
+    // so `CN=a,O=b,C=NL` would become the three DNs `CN=a`, `O=b` and `C=NL`.
     public List<String> getDistinguishedNames() {
         return distinguishedNames;
     }

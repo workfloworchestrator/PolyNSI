@@ -438,9 +438,11 @@ them with a NetworkPolicy.
 
 In a typical deployment the SOAP service has one client, the aggregator, and the DDS endpoints have another, the nsi-dds
 in front of PolyNSI. So the DDS endpoints have a list of their own. When `nl.surf.polynsi.client.certificate.authorize-dn-type`
-is not `no`, only the clients in `polynsi.dds.distinguished-names` can use `/dds`, `/discovery` and `/topology`; any other
-client gets `403` with an `error` element. The DN is found where `authorize-dn-type` says, as for SOAP, and is written the
-same way as in the SOAP list, most significant part last:
+is not `no`, only the clients in `polynsi.dds.distinguished-names` can use `/dds`, `/discovery` and `/topology`. Any other
+client gets `403` with an `error` element, for every request on those paths and below them: also for an unknown path,
+`OPTIONS` and a method that is not supported. A path parameter (`/topology;x=y`) or an encoded character does not get a
+client past the check. The DN is found where `authorize-dn-type` says, as for SOAP, and is written the same way as in
+the SOAP list, most significant part last:
 
 ```properties
 nl.surf.polynsi.client.certificate.authorize-dn-type=jakarta-servlet-tls-client-cert
@@ -448,9 +450,13 @@ nl.surf.polynsi.client.certificate.distinguished-names[0]=CN=safnari,O=Company 1
 polynsi.dds.distinguished-names[0]=CN=nsi-dds,O=Company 1,C=NL
 ```
 
+Set the list with indexed properties, one DN per index, as above. A plain comma-separated value is split at every comma,
+so `polynsi.dds.distinguished-names=CN=nsi-dds,O=Company 1,C=NL` becomes the three entries `CN=nsi-dds`, `O=Company 1`
+and `C=NL`, none of which matches a client.
+
 With the subscription API on and an empty list PolyNSI does not start. With the API off, an empty list makes the
-documents refuse every client. With `authorize-dn-type=no` nothing is checked, and whoever reaches the endpoints can
-use them.
+documents refuse every client, and PolyNSI says so at startup. With `authorize-dn-type=no` nothing is checked, and
+whoever reaches the endpoints can use them.
 
 * **TLS terminated on PolyNSI** (`jakarta-servlet-tls-client-cert`): with `server.ssl.client-auth=need` Jetty requires a
   certificate from a trusted CA for every path, and the list narrows that down to the nsi-dds. With `want` a client
@@ -468,4 +474,7 @@ spring.grpc.client.channel.connection-provider.inbound.message.max-size=16MB
 ```
 
 Every DDS call and every notification is logged at INFO, with the version of the document as SuPA, nsi-dds and nsi-pce
-log it, so one change can be followed through all of them.
+log it, so one change can be followed through all of them. A call line shows the client DN when `authorize-dn-type`
+finds one. A refused call also gets a WARNING with the reason and, for the header types, what the proxy sent, cut off at
+120 characters. The finer detail of the DN lookup, shared with SOAP, is logged at FINE by
+`nl.surf.polynsi.ClientDnResolver`.

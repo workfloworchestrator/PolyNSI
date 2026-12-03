@@ -17,7 +17,7 @@ public class ClientCertificateProperties {
 
     // Traefik passTLSClientCert header carrying the full client certificate as PEM
     // (delimiters and newlines stripped). A presented chain is comma-separated; PolyNSI
-    // assumes the client (leaf) certificate is first -- see AuthInterceptor for the rationale.
+    // assumes the client (leaf) certificate is first -- see ClientDnResolver for the rationale.
     // https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/passtlsclientcert/#pem
     public static final String K8S_TRAEFIK_TLS_CLIENT_CERT_HEADER = "X-Forwarded-Tls-Client-Cert";
 

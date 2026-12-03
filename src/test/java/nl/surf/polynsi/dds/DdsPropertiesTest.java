@@ -13,7 +13,7 @@ class DdsPropertiesTest {
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"  ", "///"})
+    @ValueSource(strings = {"  "})
     void aBlankExternalBaseUrlCountsAsUnset(String value) {
         DdsProperties properties = new DdsProperties();
         properties.setExternalBaseUrl(value);
@@ -22,7 +22,16 @@ class DdsPropertiesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"nsi.example.org/dds", "/dds", "ftp://nsi.example.org/dds", "https://nsi example.org/dds"})
+    @ValueSource(
+            strings = {
+                "nsi.example.org/dds",
+                "/dds",
+                // not blank, so not "unset": the subscription API is either on with a valid URL or PolyNSI stops
+                "/",
+                "///",
+                "ftp://nsi.example.org/dds",
+                "https://nsi example.org/dds"
+            })
     void anExternalBaseUrlThatIsNoAbsoluteHttpUrlFailsAtStartup(String value) {
         assertThrows(IllegalArgumentException.class, () -> new DdsProperties().setExternalBaseUrl(value));
     }

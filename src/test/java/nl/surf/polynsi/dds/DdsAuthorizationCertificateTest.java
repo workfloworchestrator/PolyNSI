@@ -1,5 +1,7 @@
 package nl.surf.polynsi.dds;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
@@ -8,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.security.cert.X509Certificate;
+import java.util.List;
 import javax.security.auth.x500.X500Principal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,5 +68,24 @@ class DdsAuthorizationCertificateTest {
     @Test
     void noCertificateIsRefused() throws Exception {
         mvc.perform(get("/topology")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aPathWithNoControllerIsRefusedToo() throws Exception {
+        mvc.perform(get("/dds/unknown")).andExpect(status().isForbidden());
+        mvc.perform(get("/topology;x=y")).andExpect(status().isForbidden());
+    }
+
+    // The DN of the certificate that Jetty verified is in the log line of the call.
+    @Test
+    void theLogShowsTheDnOfTheCertificate() throws Exception {
+        List<String> messages;
+        try (LogCapture log = new LogCapture(DdsRequestLogFilter.class)) {
+            mvc.perform(topologyAs("CN=nsi-dds,O=SURF,C=NL"));
+            messages = log.messages();
+        }
+
+        assertEquals(1, messages.size(), messages.toString());
+        assertTrue(messages.getFirst().contains("status 200, client CN=nsi-dds,O=SURF,C=NL"), messages.getFirst());
     }
 }
