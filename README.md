@@ -479,3 +479,8 @@ log it, so one change can be followed through all of them. A call line shows the
 finds one. A refused call also gets a WARNING with the reason and, for the header types, what the proxy sent, cut off at
 120 characters. The finer detail of the DN lookup, shared with SOAP, is logged at FINE by
 `nl.surf.polynsi.ClientDnResolver`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions made with AI tools are welcome, but a human
+must review, test and stand behind them.
